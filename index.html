@@ -40,7 +40,7 @@ button{cursor:pointer}
 
 /* Month header */
 .monthbar{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.monthbar h1{font-size:2.1rem;text-align:center;flex:1}
+.monthbar h1{font-size:1.75rem;text-align:center;flex:1}
 .monthbar h1 small{display:block;font-family:var(--f-body);font-size:.9rem;font-weight:500;color:var(--muted);margin-top:2px}
 .navbtn{width:48px;height:48px;border-radius:50%;border:1px solid var(--line);background:var(--surface);font-size:1.5rem;line-height:1;display:grid;place-items:center;color:var(--accent)}
 .navbtn:disabled{opacity:.3}
@@ -251,9 +251,11 @@ button{cursor:pointer}
   // ---- dates (local time) ----
   const pad = n => String(n).padStart(2,"0");
   const todayStr = () => { const d=new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
-  const monthOf = s => s.slice(0,7);
+  // A "month" runs from the SS pay day (the 23rd) to the 22nd of the next month; it's keyed by the month it starts in.
+  const PAY_DAY = 23;
+  const monthOf = s => Number(s.slice(8,10)) >= PAY_DAY ? s.slice(0,7) : addMonth(s.slice(0,7),-1);
   const addMonth = (k,n) => { let [y,m]=k.split("-").map(Number); m+=n; while(m>12){m-=12;y++} while(m<1){m+=12;y--} return `${y}-${pad(m)}`; };
-  const monthName = k => MONTHS[Number(k.slice(5))-1];
+  const monthName = k => { const a = MONTHS[Number(k.slice(5))-1].slice(0,3), b = MONTHS[Number(addMonth(k,1).slice(5))-1].slice(0,3); return `${a} ${PAY_DAY} – ${b} ${PAY_DAY-1}`; };
   const lastDay = k => { const [y,m]=k.split("-").map(Number); return `${k}-${pad(new Date(y,m,0).getDate())}`; };
 
   // ---- money parsing ----
@@ -268,14 +270,27 @@ button{cursor:pointer}
   let state;
   function fresh(){
     const k = monthOf(todayStr());
-    return {v:1, first:k, lastSS:START_SS, categories:sortCats([...DEFAULT_CATS]), months:{[k]:{ss:START_SS,carry:null,items:[]}}};
+    return {v:2, first:k, lastSS:START_SS, categories:sortCats([...DEFAULT_CATS]), months:{[k]:{ss:START_SS,carry:null,items:[]}}};
   }
   function load(){
     try{ const raw = localStorage.getItem(KEY); state = raw ? JSON.parse(raw) : fresh(); }
     catch(e){ state = fresh(); }
     if(!state || !state.months || !state.first) state = fresh();
+    state = migrate(state);
     ensureMonths();
     save();
+  }
+  // Older saves grouped expenses by calendar month; regroup them into pay-day periods.
+  function migrate(st){
+    if(st.v === 2) return st;
+    const old = st.months || {}, items = [];
+    Object.values(old).forEach(m => items.push(...(m.items || [])));
+    const keys = items.map(i => monthOf(i.date)).concat(monthOf(todayStr())).sort();
+    const first = keys[0], cur = monthOf(todayStr()), months = {};
+    for(let k = first; k <= cur; k = addMonth(k,1)) months[k] = {ss: old[k]?.ss ?? st.lastSS ?? START_SS, carry:null, items:[]};
+    items.forEach(i => { const k = monthOf(i.date); (months[k] || (months[k] = {ss: st.lastSS ?? START_SS, carry:null, items:[]})).items.push(i); });
+    st.months = months; st.first = first; st.v = 2;
+    return st;
   }
   function save(){
     try{ localStorage.setItem(KEY, JSON.stringify(state)); }
@@ -376,7 +391,7 @@ button{cursor:pointer}
   // ---- form ----
   function setDateBounds(){
     const di = $("dateInput");
-    di.min = `${view}-01`; di.max = lastDay(view);
+    di.min = `${view}-${PAY_DAY}`; di.max = `${addMonth(view,1)}-${pad(PAY_DAY-1)}`;
   }
   function resetForm(){
     editingId = null;
@@ -389,7 +404,7 @@ button{cursor:pointer}
     $("amtInput").value = "";
     setDateBounds();
     const t = todayStr();
-    $("dateInput").value = monthOf(t) === view ? t : `${view}-01`;
+    $("dateInput").value = monthOf(t) === view ? t : `${view}-${PAY_DAY}`;
     showErr("");
   }
   function showErr(msg){ $("formErr").textContent = msg; $("formErr").hidden = !msg; }
@@ -407,7 +422,7 @@ button{cursor:pointer}
     const amt = parseMoney($("amtInput").value);
     if(amt === null || amt <= 0){ showErr("Please enter the cost, like 12.50"); $("amtInput").focus(); return; }
     let date = $("dateInput").value || todayStr();
-    if(monthOf(date) !== view){ showErr(`Please pick a date in ${monthName(view)}.`); return; }
+    if(monthOf(date) !== view){ showErr(`Please pick a date from ${monthName(view)}.`); return; }
     const items = state.months[view].items;
     if(editingId){
       const it = items.find(i=>i.id===editingId);
@@ -536,7 +551,7 @@ button{cursor:pointer}
     try{
       const data = JSON.parse(await f.text());
       if(!data || !data.months || !data.first || !Array.isArray(data.categories)) throw 0;
-      state = data; ensureMonths(); save(); view = monthOf(todayStr()); editingId=null;
+      state = migrate(data); ensureMonths(); save(); view = monthOf(todayStr()); editingId=null;
       close("backupSheet"); renderAll(); resetForm(); toast("Backup restored");
     }catch(err){ toast("That file isn't an Expenses backup"); }
     e.target.value = "";
