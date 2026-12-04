@@ -40,7 +40,7 @@ button{cursor:pointer}
 
 /* Month header */
 .monthbar{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.monthbar h1{font-size:1.75rem;text-align:center;flex:1}
+.monthbar h1{font-size:1.4rem;text-align:center;flex:1;white-space:nowrap}
 .monthbar h1 small{display:block;font-family:var(--f-body);font-size:.9rem;font-weight:500;color:var(--muted);margin-top:2px}
 .navbtn{width:48px;height:48px;border-radius:50%;border:1px solid var(--line);background:var(--surface);font-size:1.5rem;line-height:1;display:grid;place-items:center;color:var(--accent)}
 .navbtn:disabled{opacity:.3}
@@ -117,6 +117,14 @@ button{cursor:pointer}
 .catlist{list-style:none;margin:0;padding:0;background:var(--surface);border:1px solid var(--line);border-radius:12px}
 .catlist li{display:flex;justify-content:space-between;align-items:center;padding:6px 6px 6px 14px;border-bottom:1px solid var(--line);min-height:52px}
 .catlist li:last-child{border-bottom:0}
+.catlist li small{display:block;color:var(--muted);font-size:.85rem}
+.loghead{display:flex;justify-content:space-between;gap:10px;font-family:var(--f-display);font-weight:700;padding:16px 2px 6px;border-bottom:2px solid var(--line)}
+.loghead:first-child{padding-top:0}
+.logrow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 2px;border-bottom:1px solid var(--line)}
+.logrow small{display:block;color:var(--muted);font-size:.85rem}
+.logrow .amt,.catlist .amt{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.plus{color:#2f7a3b}
+@media (prefers-color-scheme:dark){.plus{color:#7fcf8a}}
 .rm{border:0;background:var(--warn-soft);color:var(--warn);border-radius:8px;padding:8px 14px;font-weight:600;font-size:.95rem}
 .addcat{display:flex;gap:10px}
 .addcat .field{flex:1}
@@ -140,6 +148,7 @@ button{cursor:pointer}
   <section class="panel ss">
     <label class="carry ssrow" for="ssInput"><span class="sslabel">SS Check</span><span class="ssval">$<input id="ssInput" inputmode="decimal" autocomplete="off" aria-label="SS check amount"></span></label>
     <button class="carry" id="carryBtn"><span id="carryLabel">Carried over</span><b id="carryAmt">$0.00</b></button>
+    <button class="carry" id="incomeBtn" style="margin-top:8px"><span>Other money</span><b id="incomeAmt">$0.00</b></button>
     <div class="toptotal"><span>Total Spent</span><b id="totalTop">$0.00</b></div>
     <div class="toptotal remain" id="remainRow"><span>Remaining</span><b id="remainTop">$0.00</b></div>
   </section>
@@ -180,6 +189,8 @@ button{cursor:pointer}
   </section>
 
   <div class="footer">
+    <button class="linkbtn" id="openLog">Expense log</button>
+    <button class="linkbtn" id="openIncome">Add money</button>
     <button class="linkbtn" id="openCats">Edit my expense list</button>
     <button class="linkbtn" id="openBackup">Backup</button>
   </div>
@@ -231,6 +242,41 @@ button{cursor:pointer}
     <p class="small">Restoring replaces what's in the app now with the backup.</p>
     <button class="btn secondary" id="importBtn">Restore from a backup</button>
     <input type="file" id="importFile" accept="application/json,.json,.txt" hidden>
+  </div>
+</div>
+
+<!-- Add money sheet -->
+<div class="backdrop" id="incomeSheet" hidden>
+  <div class="sheet" role="dialog" aria-labelledby="incH">
+    <div class="sheet-head"><h2 id="incH">Add money</h2><button class="closex" data-close>Done</button></div>
+    <p class="small">For money from somewhere other than your SS check, like a gift or a refund. It's added to what's remaining for <span id="incPeriod"></span>.</p>
+    <div class="form">
+      <div>
+        <label class="colhead" for="incSrc">Where it's from</label>
+        <div class="field"><input id="incSrc" autocomplete="off" autocapitalize="words" placeholder="e.g. Gift, Refund"></div>
+      </div>
+      <div class="row">
+        <div>
+          <label class="colhead" for="incAmt">Amount</label>
+          <div class="field"><span class="pre">$</span><input id="incAmt" inputmode="decimal" autocomplete="off" placeholder="0.00"></div>
+        </div>
+        <div>
+          <label class="colhead" for="incDate">Date</label>
+          <div class="field"><input id="incDate" type="date"></div>
+        </div>
+      </div>
+      <p class="err" id="incErr" hidden></p>
+      <button class="btn" id="incAdd">Add money</button>
+    </div>
+    <ul class="catlist" id="incList"></ul>
+  </div>
+</div>
+
+<!-- Expense log sheet -->
+<div class="backdrop" id="logSheet" hidden>
+  <div class="sheet" role="dialog" aria-labelledby="logH">
+    <div class="sheet-head"><h2 id="logH">Expense log</h2><button class="closex" data-close>Done</button></div>
+    <div id="logList"></div>
   </div>
 </div>
 
@@ -308,12 +354,13 @@ button{cursor:pointer}
     }
   }
   const total = k => (state.months[k]?.items || []).reduce((s,i)=>s+i.amt,0);
+  const extra = k => (state.months[k]?.income || []).reduce((s,i)=>s+i.amt,0);
   function autoCarry(k){
     // leftover from the month before: its SS + its carry-over − its spending
     if(k <= state.first) return 0;
     const p = addMonth(k,-1), m = state.months[p];
     if(!m) return 0;
-    return m.ss + carryFor(p) - total(p);
+    return m.ss + extra(p) + carryFor(p) - total(p);
   }
   function carryFor(k){
     const m = state.months[k];
@@ -323,7 +370,7 @@ button{cursor:pointer}
     while(x < k){
       const mm = state.months[x];
       const cx = (mm && mm.carry != null) ? mm.carry : c;
-      c = (mm ? mm.ss : 0) + cx - total(x);
+      c = (mm ? mm.ss + extra(x) : 0) + cx - total(x);
       x = addMonth(x,1);
     }
     return k <= state.first ? 0 : c;
@@ -354,7 +401,8 @@ button{cursor:pointer}
     renderCats();
     renderList();
     $("totalTop").textContent = fmt(total(view));
-    const rem = m.ss + c - total(view);
+    $("incomeAmt").textContent = fmt(extra(view));
+    const rem = m.ss + extra(view) + c - total(view);
     $("remainTop").textContent = (rem<0?"−":"") + fmt(Math.abs(rem));
     $("remainRow").classList.toggle("neg", rem<0);
     if(!editingId) setDateBounds();
@@ -555,6 +603,58 @@ button{cursor:pointer}
       close("backupSheet"); renderAll(); resetForm(); toast("Backup restored");
     }catch(err){ toast("That file isn't an Expenses backup"); }
     e.target.value = "";
+  });
+
+  // ---- other money ----
+  const dayLabel = ds => { const [yy,mm,dd] = ds.split("-").map(Number); return new Date(yy,mm-1,dd).toLocaleDateString("en-US",{weekday:"short",month:"short",day:"numeric",year:"numeric"}); };
+  function renderIncome(){
+    const list = [...(state.months[view].income || [])].sort((a,b)=> a.date===b.date ? b.t-a.t : (a.date<b.date?1:-1));
+    $("incList").innerHTML = list.map(i =>
+      `<li><span>${esc(i.src)}<small>${dayLabel(i.date)}</small></span><span style="display:flex;align-items:center;gap:10px"><span class="amt plus">+${fmt(i.amt)}</span><button class="rm" data-id="${i.id}">Remove</button></span></li>`).join("");
+    $("incList").hidden = !list.length;
+  }
+  function openIncome(){
+    $("incPeriod").textContent = monthName(view);
+    $("incSrc").value = ""; $("incAmt").value = ""; $("incErr").hidden = true;
+    const di = $("incDate"); di.min = `${view}-${PAY_DAY}`; di.max = `${addMonth(view,1)}-${pad(PAY_DAY-1)}`;
+    const t = todayStr(); di.value = monthOf(t) === view ? t : `${view}-${PAY_DAY}`;
+    renderIncome(); open("incomeSheet");
+  }
+  $("incomeBtn").addEventListener("click", openIncome);
+  $("openIncome").addEventListener("click", openIncome);
+  $("incAdd").addEventListener("click", () => {
+    const err = m => { $("incErr").textContent = m; $("incErr").hidden = false; };
+    const src = $("incSrc").value.trim() || "Other money";
+    const amt = parseMoney($("incAmt").value);
+    if(amt === null || amt <= 0){ err("Please enter the amount, like 50.00"); return; }
+    const date = $("incDate").value || todayStr();
+    if(monthOf(date) !== view){ err(`Please pick a date from ${monthName(view)}.`); return; }
+    const m = state.months[view]; (m.income || (m.income = [])).push({id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), t:Date.now(), src, amt, date});
+    save(); renderAll(); renderIncome();
+    $("incSrc").value = ""; $("incAmt").value = ""; $("incErr").hidden = true;
+    toast(`Added ${fmt(amt)} (${src})`);
+  });
+  $("incList").addEventListener("click", e => {
+    const b = e.target.closest(".rm"); if(!b) return;
+    if(b.dataset.confirm !== "1"){ b.dataset.confirm = "1"; b.textContent = "Tap to confirm"; setTimeout(()=>{ if(b.isConnected){ b.dataset.confirm=""; b.textContent="Remove"; } },3000); return; }
+    const m = state.months[view]; m.income = (m.income || []).filter(i => i.id !== b.dataset.id);
+    save(); renderAll(); renderIncome(); toast("Removed");
+  });
+
+  // ---- expense log (every month, newest first) ----
+  $("openLog").addEventListener("click", () => {
+    const keys = Object.keys(state.months).sort().reverse();
+    let html = "";
+    for(const k of keys){
+      const m = state.months[k];
+      const rows = [...(m.items||[]).map(i=>({...i, inc:false})), ...(m.income||[]).map(i=>({...i, cat:i.src, inc:true}))]
+        .sort((a,b)=> a.date===b.date ? b.t-a.t : (a.date<b.date?1:-1));
+      if(!rows.length) continue;
+      html += `<div class="loghead"><span>${monthName(k)}${k.slice(0,4) !== String(new Date().getFullYear()) ? ", " + k.slice(0,4) : ""}</span><span>${fmt(total(k))} spent</span></div>`;
+      html += rows.map(r => `<div class="logrow"><span>${esc(r.cat)}<small>${dayLabel(r.date)}</small></span><span class="amt${r.inc?" plus":""}">${r.inc?"+":""}${fmt(r.amt)}</span></div>`).join("");
+    }
+    $("logList").innerHTML = html || `<p class="empty">Nothing entered yet.</p>`;
+    open("logSheet");
   });
 
   // ---- sheets & toast ----
