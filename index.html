@@ -40,7 +40,7 @@ button{cursor:pointer}
 
 /* Month header */
 .monthbar{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.monthbar h1{font-size:1.4rem;text-align:center;flex:1;white-space:nowrap}
+.monthbar h1{font-size:1.75rem;text-align:center;flex:1;white-space:nowrap}
 .monthbar h1 small{display:block;font-family:var(--f-body);font-size:.9rem;font-weight:500;color:var(--muted);margin-top:2px}
 .navbtn{width:48px;height:48px;border-radius:50%;border:1px solid var(--line);background:var(--surface);font-size:1.5rem;line-height:1;display:grid;place-items:center;color:var(--accent)}
 .navbtn:disabled{opacity:.3}
@@ -304,9 +304,9 @@ button{cursor:pointer}
   const todayStr = () => { const d=new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
   // A "month" runs from the SS pay day (the 23rd) to the 22nd of the next month; it's keyed by the month it starts in.
   const PAY_DAY = 23;
-  const monthOf = s => Number(s.slice(8,10)) >= PAY_DAY ? s.slice(0,7) : addMonth(s.slice(0,7),-1);
+  const monthOf = s => s.slice(0,7); // calendar months (1st to last day)
   const addMonth = (k,n) => { let [y,m]=k.split("-").map(Number); m+=n; while(m>12){m-=12;y++} while(m<1){m+=12;y--} return `${y}-${pad(m)}`; };
-  const monthName = k => { const a = MONTHS[Number(k.slice(5))-1].slice(0,3), b = MONTHS[Number(addMonth(k,1).slice(5))-1].slice(0,3); return `${a} ${PAY_DAY} – ${b} ${PAY_DAY-1}`; };
+  const monthName = k => MONTHS[Number(k.slice(5))-1];
   const lastDay = k => { const [y,m]=k.split("-").map(Number); return `${k}-${pad(new Date(y,m,0).getDate())}`; };
 
   // ---- money parsing ----
@@ -321,7 +321,7 @@ button{cursor:pointer}
   let state;
   function fresh(){
     const k = monthOf(todayStr());
-    return {v:3, first:k, lastSS:null, categories:sortCats([...DEFAULT_CATS]), months:{[k]:{ss:null,carry:null,items:[]}}};
+    return {v:4, first:k, lastSS:null, categories:sortCats([...DEFAULT_CATS]), months:{[k]:{ss:null,carry:null,items:[]}}};
   }
   function load(){
     try{ const raw = localStorage.getItem(KEY); state = raw ? JSON.parse(raw) : fresh(); }
@@ -333,19 +333,20 @@ button{cursor:pointer}
   }
   // Older saves grouped expenses by calendar month; regroup them into pay-day periods.
   function migrate(st){
-    if(st.v === 3) return st;
-    if(st.v === 2){ // SS check now starts blank each month: clear the current month's auto-filled amount
-      const cm = st.months && st.months[monthOf(todayStr())]; if(cm) cm.ss = null;
-      st.v = 3; return st;
-    }
-    const old = st.months || {}, items = [];
-    Object.values(old).forEach(m => items.push(...(m.items || [])));
-    const keys = items.map(i => monthOf(i.date)).concat(monthOf(todayStr())).sort();
-    const first = keys[0], cur = monthOf(todayStr()), months = {};
-    for(let k = first; k <= cur; k = addMonth(k,1)) months[k] = {ss: old[k]?.ss ?? st.lastSS ?? START_SS, carry:null, items:[]};
-    items.forEach(i => { const k = monthOf(i.date); (months[k] || (months[k] = {ss: st.lastSS ?? START_SS, carry:null, items:[]})).items.push(i); });
-    st.months = months; st.first = first; st.v = 2;
-    return migrate(st);
+    // Regroup older saves (calendar or 23rd-to-22nd months) into calendar months by each entry's date.
+    if(st.v === 4) return st;
+    const old = st.months || {}, items = [], income = [];
+    Object.values(old).forEach(m => { items.push(...(m.items || [])); income.push(...(m.income || [])); });
+    const cur = monthOf(todayStr());
+    const keys = items.concat(income).map(i => monthOf(i.date)).concat(cur).sort();
+    const first = keys[0], months = {};
+    const blank = k => ({ss: old[k]?.ss ?? null, carry:null, items:[], income:[]});
+    for(let k = first; k <= cur; k = addMonth(k,1)) months[k] = blank(k);
+    items.forEach(i => { const k = monthOf(i.date); (months[k] || (months[k] = blank(k))).items.push(i); });
+    income.forEach(i => { const k = monthOf(i.date); (months[k] || (months[k] = blank(k))).income.push(i); });
+    if((st.v || 1) < 3 && months[cur]) months[cur].ss = null; // SS check starts blank
+    st.months = months; st.first = first; st.v = 4;
+    return st;
   }
   function save(){
     try{ localStorage.setItem(KEY, JSON.stringify(state)); }
@@ -448,7 +449,7 @@ button{cursor:pointer}
   // ---- form ----
   function setDateBounds(){
     const di = $("dateInput");
-    di.min = `${view}-${PAY_DAY}`; di.max = `${addMonth(view,1)}-${pad(PAY_DAY-1)}`;
+    di.min = `${view}-01`; di.max = lastDay(view);
   }
   function resetForm(){
     editingId = null;
@@ -461,7 +462,7 @@ button{cursor:pointer}
     $("amtInput").value = "";
     setDateBounds();
     const t = todayStr();
-    $("dateInput").value = monthOf(t) === view ? t : `${view}-${PAY_DAY}`;
+    $("dateInput").value = monthOf(t) === view ? t : `${view}-01`;
     showErr("");
   }
   function showErr(msg){ $("formErr").textContent = msg; $("formErr").hidden = !msg; }
@@ -479,7 +480,7 @@ button{cursor:pointer}
     const amt = parseMoney($("amtInput").value);
     if(amt === null || amt <= 0){ showErr("Please enter the cost, like 12.50"); $("amtInput").focus(); return; }
     let date = $("dateInput").value || todayStr();
-    if(monthOf(date) !== view){ showErr(`Please pick a date from ${monthName(view)}.`); return; }
+    if(monthOf(date) !== view){ showErr(`Please pick a date in ${monthName(view)}.`); return; }
     const items = state.months[view].items;
     if(editingId){
       const it = items.find(i=>i.id===editingId);
@@ -626,8 +627,8 @@ button{cursor:pointer}
   function openIncome(){
     $("incPeriod").textContent = monthName(view);
     $("incSrc").value = ""; $("incAmt").value = ""; $("incErr").hidden = true;
-    const di = $("incDate"); di.min = `${view}-${PAY_DAY}`; di.max = `${addMonth(view,1)}-${pad(PAY_DAY-1)}`;
-    const t = todayStr(); di.value = monthOf(t) === view ? t : `${view}-${PAY_DAY}`;
+    const di = $("incDate"); di.min = `${view}-01`; di.max = lastDay(view);
+    const t = todayStr(); di.value = monthOf(t) === view ? t : `${view}-01`;
     renderIncome(); open("incomeSheet");
   }
   $("incomeBtn").addEventListener("click", openIncome);
@@ -638,7 +639,7 @@ button{cursor:pointer}
     const amt = parseMoney($("incAmt").value);
     if(amt === null || amt <= 0){ err("Please enter the amount, like 50.00"); return; }
     const date = $("incDate").value || todayStr();
-    if(monthOf(date) !== view){ err(`Please pick a date from ${monthName(view)}.`); return; }
+    if(monthOf(date) !== view){ err(`Please pick a date in ${monthName(view)}.`); return; }
     const m = state.months[view]; (m.income || (m.income = [])).push({id: Date.now().toString(36)+Math.random().toString(36).slice(2,6), t:Date.now(), src, amt, date});
     save(); renderAll(); renderIncome();
     $("incSrc").value = ""; $("incAmt").value = ""; $("incErr").hidden = true;
