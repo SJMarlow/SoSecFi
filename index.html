@@ -75,7 +75,7 @@ button{cursor:pointer}
 .ssval input{width:9ch;border:0;background:transparent;font:inherit;font-weight:700;color:inherit;text-align:right;padding:0;outline:none}
 .toptotal.remain.neg{background:var(--warn-soft);color:var(--warn)}
 .remainrow{margin-top:8px;background:#e4f1e4;border:1px solid #cfe5cf;color:#2f7a3b}
-.remainrow b{color:#2f7a3b}
+.remainrow b{color:#2f7a3b} .remainrow span{font-weight:700}
 @media (prefers-color-scheme:dark){.remainrow{background:#1f3324;border-color:#2e4a33;color:#7fcf8a}.remainrow b{color:#7fcf8a}}
 .remainrow.neg{background:var(--warn-soft);border-color:var(--warn);color:var(--warn)}
 .remainrow.neg b{color:var(--warn)}
@@ -291,7 +291,7 @@ button{cursor:pointer}
 (() => {
   const KEY = "ssExpenses.v1";
   const START_SS = 265820; // cents
-  const DEFAULT_CATS = ["Amazon","Apple TV","Cat Food","Dinner","Dog Food","Dr. Brinton","Dr. Gagnon","Dr. Kumar","Dr. Martin","EBMUD","Gas","KALW","Lunch","Meds","Netflix","NYT","PG&E","Trash"];
+  const DEFAULT_CATS = ["Amazon","Apple TV","Cat Food","Dinner","Dog Food","Dr. Brinton","Dr. Gagnon","Dr. Kumar","Dr. Martin","EBMUD","Gas","Gift","KALW","Lunch","Meds","Netflix","NYT","PG&E","Trash"];
   const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
   const $ = id => document.getElementById(id);
   const money = new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
@@ -321,7 +321,7 @@ button{cursor:pointer}
   let state;
   function fresh(){
     const k = monthOf(todayStr());
-    return {v:4, first:k, lastSS:null, categories:sortCats([...DEFAULT_CATS]), months:{[k]:{ss:null,carry:null,items:[]}}};
+    return {v:5, first:k, lastSS:null, categories:sortCats([...DEFAULT_CATS]), months:{[k]:{ss:null,carry:null,items:[]}}};
   }
   function load(){
     try{ const raw = localStorage.getItem(KEY); state = raw ? JSON.parse(raw) : fresh(); }
@@ -334,7 +334,7 @@ button{cursor:pointer}
   // Older saves grouped expenses by calendar month; regroup them into pay-day periods.
   function migrate(st){
     // Regroup older saves (calendar or 23rd-to-22nd months) into calendar months by each entry's date.
-    if(st.v === 4) return st;
+    if(st.v === 5) return st; if(st.v === 4){ if(!(st.categories || []).some(c => c.toLowerCase() === "gift")){ (st.categories = st.categories || []).push("Gift"); sortCats(st.categories); } st.v = 5; return st; }
     const old = st.months || {}, items = [], income = [];
     Object.values(old).forEach(m => { items.push(...(m.items || [])); income.push(...(m.income || [])); });
     const cur = monthOf(todayStr());
@@ -345,7 +345,7 @@ button{cursor:pointer}
     items.forEach(i => { const k = monthOf(i.date); (months[k] || (months[k] = blank(k))).items.push(i); });
     income.forEach(i => { const k = monthOf(i.date); (months[k] || (months[k] = blank(k))).income.push(i); });
     if((st.v || 1) < 3 && months[cur]) months[cur].ss = null; // SS check starts blank
-    st.months = months; st.first = first; st.v = 4;
+    st.months = months; st.first = first; st.v = 4; return migrate(st);
     return st;
   }
   function save(){
