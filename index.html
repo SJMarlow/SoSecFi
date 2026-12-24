@@ -74,6 +74,11 @@ button{cursor:pointer}
 .ssval{display:flex;align-items:center;font-weight:700;color:var(--ink);font-size:1.05rem;font-variant-numeric:tabular-nums}
 .ssval input{width:9ch;border:0;background:transparent;font:inherit;font-weight:700;color:inherit;text-align:right;padding:0;outline:none}
 .toptotal.remain.neg{background:var(--warn-soft);color:var(--warn)}
+.remainrow{margin-top:8px;background:#e4f1e4;border:1px solid #cfe5cf;color:#2f7a3b}
+.remainrow b{color:#2f7a3b}
+@media (prefers-color-scheme:dark){.remainrow{background:#1f3324;border-color:#2e4a33;color:#7fcf8a}.remainrow b{color:#7fcf8a}}
+.remainrow.neg{background:var(--warn-soft);border-color:var(--warn);color:var(--warn)}
+.remainrow.neg b{color:var(--warn)}
 
 /* Add form */
 .form{display:grid;gap:14px}
@@ -146,11 +151,11 @@ button{cursor:pointer}
   <button class="today-link" id="backToday" hidden>Back to this month</button>
 
   <section class="panel ss">
-    <label class="carry ssrow" for="ssInput"><span class="sslabel">SS Check</span><span class="ssval">$<input id="ssInput" inputmode="decimal" autocomplete="off" aria-label="SS check amount"></span></label>
-    <button class="carry" id="carryBtn"><span id="carryLabel">Carried over</span><b id="carryAmt">$0.00</b></button>
-    <button class="carry" id="incomeBtn" style="margin-top:8px"><span>Other money</span><b id="incomeAmt">$0.00</b></button>
-    <div class="toptotal"><span>Total Spent</span><b id="totalTop">$0.00</b></div>
-    <div class="toptotal remain" id="remainRow"><span>Remaining</span><b id="remainTop">$0.00</b></div>
+    <label class="carry ssrow" for="ssInput"><span class="sslabel">SS Check</span><span class="ssval">$<input id="ssInput" placeholder="0.00" inputmode="decimal" autocomplete="off" aria-label="SS check amount"></span></label>
+    <button class="carry" id="carryBtn" hidden><span id="carryLabel">Carried over</span><b id="carryAmt">$0.00</b></button>
+    <button class="carry" id="incomeBtn" style="margin-top:8px" hidden><span>Other money</span><b id="incomeAmt">$0.00</b></button>
+    <div class="toptotal" hidden><span>Total Spent</span><b id="totalTop">$0.00</b></div>
+    <div class="carry remainrow" id="remainRow"><span>Remaining</span><b id="remainTop">$0.00</b></div>
   </section>
 
   <section class="panel">
@@ -316,7 +321,7 @@ button{cursor:pointer}
   let state;
   function fresh(){
     const k = monthOf(todayStr());
-    return {v:2, first:k, lastSS:START_SS, categories:sortCats([...DEFAULT_CATS]), months:{[k]:{ss:START_SS,carry:null,items:[]}}};
+    return {v:3, first:k, lastSS:null, categories:sortCats([...DEFAULT_CATS]), months:{[k]:{ss:null,carry:null,items:[]}}};
   }
   function load(){
     try{ const raw = localStorage.getItem(KEY); state = raw ? JSON.parse(raw) : fresh(); }
@@ -328,7 +333,11 @@ button{cursor:pointer}
   }
   // Older saves grouped expenses by calendar month; regroup them into pay-day periods.
   function migrate(st){
-    if(st.v === 2) return st;
+    if(st.v === 3) return st;
+    if(st.v === 2){ // SS check now starts blank each month: clear the current month's auto-filled amount
+      const cm = st.months && st.months[monthOf(todayStr())]; if(cm) cm.ss = null;
+      st.v = 3; return st;
+    }
     const old = st.months || {}, items = [];
     Object.values(old).forEach(m => items.push(...(m.items || [])));
     const keys = items.map(i => monthOf(i.date)).concat(monthOf(todayStr())).sort();
@@ -336,7 +345,7 @@ button{cursor:pointer}
     for(let k = first; k <= cur; k = addMonth(k,1)) months[k] = {ss: old[k]?.ss ?? st.lastSS ?? START_SS, carry:null, items:[]};
     items.forEach(i => { const k = monthOf(i.date); (months[k] || (months[k] = {ss: st.lastSS ?? START_SS, carry:null, items:[]})).items.push(i); });
     st.months = months; st.first = first; st.v = 2;
-    return st;
+    return migrate(st);
   }
   function save(){
     try{ localStorage.setItem(KEY, JSON.stringify(state)); }
@@ -348,7 +357,7 @@ button{cursor:pointer}
     let k = state.first, prevSS = state.lastSS;
     if(k > cur){ state.first = cur; k = cur; }
     while(k <= cur){
-      if(!state.months[k]) state.months[k] = {ss: prevSS ?? state.lastSS, carry:null, items:[]};
+      if(!state.months[k]) state.months[k] = {ss: null, carry:null, items:[]};
       prevSS = state.months[k].ss;
       k = addMonth(k,1);
     }
@@ -360,7 +369,7 @@ button{cursor:pointer}
     if(k <= state.first) return 0;
     const p = addMonth(k,-1), m = state.months[p];
     if(!m) return 0;
-    return m.ss + extra(p) + carryFor(p) - total(p);
+    return (m.ss || 0) + extra(p) + carryFor(p) - total(p);
   }
   function carryFor(k){
     const m = state.months[k];
@@ -370,7 +379,7 @@ button{cursor:pointer}
     while(x < k){
       const mm = state.months[x];
       const cx = (mm && mm.carry != null) ? mm.carry : c;
-      c = (mm ? mm.ss + extra(x) : 0) + cx - total(x);
+      c = (mm ? (mm.ss || 0) + extra(x) : 0) + cx - total(x);
       x = addMonth(x,1);
     }
     return k <= state.first ? 0 : c;
@@ -391,7 +400,7 @@ button{cursor:pointer}
     $("prevM").disabled = view <= state.first;
     $("nextM").disabled = view >= cur;
     $("backToday").hidden = view === cur;
-    if(document.activeElement !== $("ssInput")){ $("ssInput").value = plain(m.ss); fitSS(); }
+    if(document.activeElement !== $("ssInput")){ $("ssInput").value = m.ss == null ? "" : plain(m.ss); fitSS(); }
 
     const c = carryFor(view);
     $("carryLabel").textContent = "Carried over";
@@ -402,7 +411,7 @@ button{cursor:pointer}
     renderList();
     $("totalTop").textContent = fmt(total(view));
     $("incomeAmt").textContent = fmt(extra(view));
-    const rem = m.ss + extra(view) + c - total(view);
+    const rem = (m.ss || 0) + extra(view) + c - total(view);
     $("remainTop").textContent = (rem<0?"−":"") + fmt(Math.abs(rem));
     $("remainRow").classList.toggle("neg", rem<0);
     if(!editingId) setDateBounds();
@@ -519,13 +528,14 @@ button{cursor:pointer}
   function commitSS(){
     const v = parseMoney($("ssInput").value);
     const m = state.months[view];
-    if(v === null || v < 0){ $("ssInput").value = plain(m.ss); return; }
+    if($("ssInput").value.trim() === ""){ if(m.ss != null){ m.ss = null; save(); renderAll(); } return; }
+    if(v === null || v < 0){ $("ssInput").value = m.ss == null ? "" : plain(m.ss); return; }
     if(v === m.ss){ $("ssInput").value = plain(v); return; }
     m.ss = v;
     if(view === monthOf(todayStr())) state.lastSS = v; // new months start with this amount
     save(); $("ssInput").value = plain(v); renderAll(); toast("SS check amount updated");
   }
-  function fitSS(){ const i = $("ssInput"), ctx = fitSS.c || (fitSS.c = document.createElement("canvas").getContext("2d")), cs = getComputedStyle(i); ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; i.style.width = Math.ceil(ctx.measureText(i.value || "0").width + 2) + "px"; }
+  function fitSS(){ const i = $("ssInput"), ctx = fitSS.c || (fitSS.c = document.createElement("canvas").getContext("2d")), cs = getComputedStyle(i); ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; i.style.width = Math.ceil(ctx.measureText(i.value || i.placeholder || "0").width + 2) + "px"; }
   $("ssInput").addEventListener("blur", () => { commitSS(); fitSS(); });
   $("ssInput").addEventListener("input", fitSS);
   $("ssInput").addEventListener("keydown", e => { if(e.key==="Enter") e.target.blur(); });
